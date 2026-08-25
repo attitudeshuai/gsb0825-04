@@ -44,6 +44,12 @@ const router = createRouter({
           meta: { title: '物料管理' }
         },
         {
+          path: 'inventory-transactions',
+          name: 'InventoryTransactions',
+          component: () => import('@/views/InventoryTransactions.vue'),
+          meta: { title: '库存流水' }
+        },
+        {
           path: 'boms',
           name: 'Boms',
           component: () => import('@/views/Boms.vue'),

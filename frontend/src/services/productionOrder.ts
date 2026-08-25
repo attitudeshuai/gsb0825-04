@@ -9,6 +9,11 @@ export interface ProductionOrderQuery {
   priority?: string
 }
 
+export interface PickItem {
+  materialId: string
+  quantity: number
+}
+
 export const getProductionOrders = (params?: ProductionOrderQuery): Promise<ApiResponse<PaginatedResponse<ProductionOrder>>> => {
   return request.get('/production-orders', { params })
 }
@@ -31,6 +36,14 @@ export const deleteProductionOrder = (id: string): Promise<ApiResponse<void>> =>
 
 export const updateProductionOrderStatus = (id: string, status: string): Promise<ApiResponse<ProductionOrder>> => {
   return request.patch(`/production-orders/${id}/status`, { status })
+}
+
+export const pickMaterials = (id: string, items?: PickItem[]): Promise<ApiResponse<any>> => {
+  return request.post(`/production-orders/${id}/pick`, { items })
+}
+
+export const completeProductionOrder = (id: string, completedQuantity?: number): Promise<ApiResponse<any>> => {
+  return request.post(`/production-orders/${id}/complete`, { completedQuantity })
 }
 
 export const getProductionOrderStats = (): Promise<ApiResponse<any[]>> => {
