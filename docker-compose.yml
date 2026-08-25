@@ -1,0 +1,53 @@
+services:
+  mongodb:
+    image: mongo:5.0
+    container_name: production-scheduling-mongodb
+    restart: always
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin123
+      MONGO_INITDB_DATABASE: production_scheduling
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - production-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: production-scheduling-backend
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - MONGODB_URI=mongodb://admin:admin123@mongodb:27017/production_scheduling?authSource=admin
+      - JWT_SECRET=production-scheduling-secret-key-2024
+      - PORT=3000
+    depends_on:
+      - mongodb
+    networks:
+      - production-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: production-scheduling-frontend
+    restart: always
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    networks:
+      - production-network
+
+volumes:
+  mongodb_data:
+
+networks:
+  production-network:
+    driver: bridge
