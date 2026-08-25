@@ -36,7 +36,13 @@ const handleCalculate = async () => {
   try {
     const response = await calculateMrp(selectedOrderId.value)
     mrpResult.value = response.data
-    message.success('计算完成')
+    const insufficient = response.data.summary?.insufficientItems || 0
+    if (insufficient > 0) {
+      message.warning(`MRP计算完成，物料需求已写入工单，其中 ${insufficient} 项物料库存不足，请及时采购或调整`)
+    } else {
+      message.success('MRP计算完成，物料需求已写入工单，工单已置为「就绪」可投产')
+    }
+    fetchProductionOrders()
   } catch (error) {
     console.error('Failed to calculate MRP:', error)
   } finally {
@@ -49,7 +55,9 @@ const handleBatchCalculate = async () => {
   try {
     const response = await calculateBatchMrp('pending')
     batchMrpResult.value = response.data
-    message.success('批量计算完成')
+    const count = response.data.productionOrders?.length || 0
+    message.success(`批量计算完成，已将物料需求写入 ${count} 个工单并置为就绪`)
+    fetchProductionOrders()
   } catch (error) {
     console.error('Failed to calculate batch MRP:', error)
   } finally {

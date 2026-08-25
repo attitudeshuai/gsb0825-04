@@ -22,15 +22,18 @@ const materialSchema = new mongoose.Schema({
   spec: String,
   currentStock: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   safetyStock: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   unitPrice: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   supplier: String,
   status: {

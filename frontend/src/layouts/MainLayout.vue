@@ -13,7 +13,8 @@ import {
   TeamOutlined,
   DownOutlined,
   UserOutlined,
-  LogoutOutlined
+  LogoutOutlined,
+  FileTextOutlined
 } from '@ant-design/icons-vue'
 
 const router = useRouter()
@@ -44,6 +45,11 @@ const menuItems: MenuProps['items'] = [
     key: '/materials',
     icon: h(InboxOutlined),
     label: '物料管理'
+  },
+  {
+    key: '/inventory-transactions',
+    icon: h(FileTextOutlined),
+    label: '库存流水'
   },
   {
     key: '/boms',

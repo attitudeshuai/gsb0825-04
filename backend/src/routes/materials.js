@@ -1,4 +1,6 @@
 const Material = require('../models/Material');
+const InventoryTransaction = require('../models/InventoryTransaction');
+const dayjs = require('dayjs');
 
 async function materialRoutes(fastify, options) {
   fastify.get('/api/materials', {
@@ -55,7 +57,17 @@ async function materialRoutes(fastify, options) {
     preHandler: [fastify.authenticate, fastify.authorize(['admin', 'manager'])]
   }, async (request, reply) => {
     try {
-      const material = new Material(request.body);
+      const body = request.body;
+      if (body.currentStock != null && body.currentStock < 0) {
+        return reply.status(400).send({ success: false, message: '库存数量不能为负数' });
+      }
+      if (body.safetyStock != null && body.safetyStock < 0) {
+        return reply.status(400).send({ success: false, message: '安全库存不能为负数' });
+      }
+      if (body.unitPrice != null && body.unitPrice < 0) {
+        return reply.status(400).send({ success: false, message: '单价不能为负数' });
+      }
+      const material = new Material(body);
       await material.save();
 
       return reply.status(201).send({
@@ -91,17 +103,62 @@ async function materialRoutes(fastify, options) {
     preHandler: [fastify.authenticate, fastify.authorize(['admin', 'manager'])]
   }, async (request, reply) => {
     try {
-      const material = await Material.findByIdAndUpdate(
-        request.params.id,
-        request.body,
-        { new: true, runValidators: true }
-      );
-
-      if (!material) {
+      const existing = await Material.findById(request.params.id);
+      if (!existing) {
         return reply.status(404).send({
           success: false,
           message: '物料不存在'
         });
+      }
+
+      const oldStock = existing.currentStock || 0;
+      const newStock = request.body.currentStock;
+
+      if (newStock != null && newStock < 0) {
+        return reply.status(400).send({
+          success: false,
+          message: '库存数量不能为负数'
+        });
+      }
+      if (request.body.safetyStock != null && request.body.safetyStock < 0) {
+        return reply.status(400).send({
+          success: false,
+          message: '安全库存不能为负数'
+        });
+      }
+      if (request.body.unitPrice != null && request.body.unitPrice < 0) {
+        return reply.status(400).send({
+          success: false,
+          message: '单价不能为负数'
+        });
+      }
+
+      const updateData = { ...request.body };
+      delete updateData.adjustRemark;
+
+      const material = await Material.findByIdAndUpdate(
+        request.params.id,
+        updateData,
+        { new: true, runValidators: true }
+      );
+
+      if (newStock != null && newStock !== oldStock) {
+        const diff = newStock - oldStock;
+        const transactionNo = `IT${dayjs().format('YYYYMMDDHHmmssSSS')}${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
+        const transaction = new InventoryTransaction({
+          transactionNo,
+          materialId: material._id,
+          materialCode: material.materialCode,
+          materialName: material.materialName,
+          type: diff > 0 ? 'inbound' : 'outbound',
+          quantity: Math.abs(diff),
+          unit: material.unit,
+          balanceAfter: material.currentStock,
+          reason: 'manual_adjust',
+          remarks: request.body.adjustRemark || `手动调整库存：${oldStock} → ${newStock}`,
+          createdBy: request.user.userId
+        });
+        await transaction.save();
       }
 
       return {

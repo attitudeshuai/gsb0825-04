@@ -10,11 +10,13 @@ const materialRequirementSchema = new mongoose.Schema({
   materialName: String,
   requiredQuantity: {
     type: Number,
-    required: true
+    required: true,
+    min: 0
   },
   allocatedQuantity: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   unit: String
 });
@@ -40,7 +42,8 @@ const productionOrderSchema = new mongoose.Schema({
   },
   quantity: {
     type: Number,
-    required: true
+    required: true,
+    min: 1
   },
   unit: String,
   status: {
@@ -62,7 +65,8 @@ const productionOrderSchema = new mongoose.Schema({
   materialRequirements: [materialRequirementSchema],
   completedQuantity: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
