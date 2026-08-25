@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, h } from 'vue'
+import { ref, computed, onMounted, h } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { DownOutlined } from '@ant-design/icons-vue'
 import dayjs from 'dayjs'
@@ -9,9 +9,13 @@ import {
   createProductionOrder,
   updateProductionOrder,
   deleteProductionOrder,
-  updateProductionOrderStatus
+  updateProductionOrderStatus,
+  pickMaterials,
+  completeProduction
 } from '@/services/productionOrder'
 import type { ProductionOrder } from '@/types'
+
+const round4 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000
 
 const loading = ref(false)
 const modalVisible = ref(false)
@@ -19,6 +23,16 @@ const detailVisible = ref(false)
 const modalLoading = ref(false)
 const isEdit = ref(false)
 const currentId = ref('')
+
+const pickVisible = ref(false)
+const pickLoading = ref(false)
+const pickOrder = ref<ProductionOrder | null>(null)
+const pickRows = ref<any[]>([])
+
+const completeVisible = ref(false)
+const completeLoading = ref(false)
+const completeOrder = ref<ProductionOrder | null>(null)
+const completeQty = ref(0)
 
 const queryParams = ref({
   keyword: '',
@@ -95,12 +109,32 @@ const priorityLabels: Record<string, string> = {
   urgent: '紧急'
 }
 
+const pickShortage = computed(() => pickRows.value.some(r => r.pickQty > r.currentStock))
+
+const completeRemaining = computed(() => {
+  if (!completeOrder.value) return 0
+  return round4(completeOrder.value.quantity - (completeOrder.value.completedQuantity || 0))
+})
+
 const columns = [
   { title: '工单号', dataIndex: 'orderNo', key: 'orderNo', width: 150 },
   { title: '关联销售单', dataIndex: 'salesOrderNo', key: 'salesOrderNo', width: 130 },
-  { title: '产品编码', dataIndex: 'productCode', key: 'productCode', width: 120 },
-  { title: '产品名称', dataIndex: 'productName', key: 'productName', width: 150 },
-  { title: '数量', dataIndex: 'quantity', key: 'quantity', width: 80 },
+  { title: '产品编码', dataIndex: 'productCode', key: 'productCode', width: 110 },
+  { title: '产品名称', dataIndex: 'productName', key: 'productName', width: 140 },
+  { title: '数量', dataIndex: 'quantity', key: 'quantity', width: 70 },
+  {
+    title: '完工进度',
+    key: 'progress',
+    width: 130,
+    customRender: ({ record }: { record: ProductionOrder }) => h('div', {}, [
+      h('div', { style: 'font-size: 12px; color: rgba(0,0,0,0.65);' }, `${record.completedQuantity || 0}/${record.quantity} ${record.unit || ''}`),
+      h('a-progress', {
+        percent: Math.min(100, Math.round(((record.completedQuantity || 0) / record.quantity) * 100)),
+        size: 'small',
+        status: record.status === 'completed' ? 'success' : 'active'
+      })
+    ])
+  },
   {
     title: '优先级',
     dataIndex: 'priority',
@@ -115,40 +149,102 @@ const columns = [
     width: 90,
     customRender: ({ value }: { value: string }) => h('a-tag', { color: statusColors[value] }, { default: () => statusLabels[value] })
   },
-  { title: '车间', dataIndex: 'workshop', key: 'workshop', width: 100 },
-  { title: '生产线', dataIndex: 'productionLine', key: 'productionLine', width: 100 },
+  { title: '车间', dataIndex: 'workshop', key: 'workshop', width: 90 },
   {
     title: '操作',
     key: 'action',
-    width: 200,
+    width: 300,
     fixed: 'right' as const,
-    customRender: ({ record }: { record: ProductionOrder }) => h('div', { style: { display: 'flex', gap: '8px' } }, [
-      h('a', { onClick: () => viewDetail(record._id), style: { cursor: 'pointer' } }, '详情'),
-      h('a-divider', { type: 'vertical' }),
-      h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
-      h('a-divider', { type: 'vertical' }),
-      h('a-dropdown', { trigger: ['click'] }, {
+    customRender: ({ record }: { record: ProductionOrder }) => {
+      const actions: any[] = [
+        h('a', { onClick: () => viewDetail(record._id), style: { cursor: 'pointer' } }, '详情'),
+        h('a-divider', { type: 'vertical' }),
+        h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑')
+      ]
+
+      if (['ready', 'in_production', 'paused'].includes(record.status) && record.materialRequirements?.length) {
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => handlePick(record), style: { cursor: 'pointer', color: '#fa8c16' } }, '领料'))
+      }
+      if (['in_production', 'paused'].includes(record.status)) {
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => handleComplete(record), style: { cursor: 'pointer', color: '#52c41a' } }, '完工'))
+      }
+
+      actions.push(h('a-divider', { type: 'vertical' }))
+      actions.push(h('a-dropdown', { trigger: ['click'] }, {
         default: () => h('a', { style: { cursor: 'pointer' } }, [
           '状态',
           h(DownOutlined)
         ]),
         overlay: () => h('a-menu', {}, {
-          default: () => statusOptions.filter(o => o.value !== record.status).map(opt =>
-            h('a-menu-item', {
-              key: opt.value,
-              onClick: () => changeStatus(record._id, opt.value)
-            }, { default: () => opt.label })
-          )
+          default: () => statusOptions
+            .filter(o => o.value !== record.status && !['completed', 'ready'].includes(o.value))
+            .map(opt =>
+              h('a-menu-item', {
+                key: opt.value,
+                onClick: () => changeStatus(record._id, opt.value)
+              }, { default: () => opt.label })
+            )
         })
+      }))
+
+      return h('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'nowrap' } }, actions)
+    }
+  }
+]
+
+const pickColumns = [
+  { title: '物料编码', dataIndex: 'materialCode', key: 'materialCode', width: 110 },
+  { title: '物料名称', dataIndex: 'materialName', key: 'materialName', width: 150 },
+  { title: '需求数量', dataIndex: 'requiredQuantity', key: 'requiredQuantity', width: 90 },
+  { title: '已领数量', dataIndex: 'allocatedQuantity', key: 'allocatedQuantity', width: 90 },
+  {
+    title: '当前库存',
+    dataIndex: 'currentStock',
+    key: 'currentStock',
+    width: 100,
+    customRender: ({ value, record }: { value: number; record: any }) =>
+      h('span', { style: { color: value < record.pickQty ? '#ff4d4f' : '#52c41a', fontWeight: 500 } }, `${value} ${record.unit || ''}`)
+  },
+  {
+    title: '本次领用',
+    key: 'pickQty',
+    width: 150,
+    customRender: ({ record }: { record: any }) =>
+      h('a-input-number', {
+        value: record.pickQty,
+        min: 0,
+        max: round4(record.requiredQuantity - record.allocatedQuantity),
+        style: 'width: 100%',
+        onChange: (v: number) => { record.pickQty = round4(Number(v) || 0) }
       })
-    ])
+  }
+]
+
+const detailMaterialColumns = [
+  { title: '物料编码', dataIndex: 'materialCode', key: 'materialCode', width: 120 },
+  { title: '物料名称', dataIndex: 'materialName', key: 'materialName', width: 160 },
+  { title: '需求数量', dataIndex: 'requiredQuantity', key: 'requiredQuantity', width: 100 },
+  { title: '已领数量', dataIndex: 'allocatedQuantity', key: 'allocatedQuantity', width: 100 },
+  { title: '单位', dataIndex: 'unit', key: 'unit', width: 80 },
+  {
+    title: '领用状态',
+    key: 'allocStatus',
+    width: 100,
+    customRender: ({ record }: { record: any }) => {
+      const allocated = record.allocatedQuantity || 0
+      if (allocated <= 0) return h('a-tag', { color: 'default' }, { default: () => '未领用' })
+      if (allocated >= record.requiredQuantity) return h('a-tag', { color: 'success' }, { default: () => '已领齐' })
+      return h('a-tag', { color: 'warning' }, { default: () => '部分领用' })
+    }
   }
 ]
 
 const changeStatus = async (id: string, status: string) => {
   try {
-    await updateProductionOrderStatus(id, status)
-    message.success('状态更新成功')
+    const res = await updateProductionOrderStatus(id, status)
+    message.success((res as any)?.message || '状态更新成功')
     fetchData()
   } catch (error) {
     console.error('Failed to update status:', error)
@@ -165,6 +261,85 @@ const fetchData = async () => {
     console.error('Failed to fetch production orders:', error)
   } finally {
     loading.value = false
+  }
+}
+
+const handlePick = async (record: ProductionOrder) => {
+  try {
+    const response = await getProductionOrder(record._id)
+    const order = response.data
+    pickOrder.value = order
+    pickRows.value = (order.materialRequirements || []).map((req: any) => {
+      const populated = typeof req.materialId === 'object' && req.materialId ? req.materialId : null
+      const remaining = round4(req.requiredQuantity - (req.allocatedQuantity || 0))
+      return {
+        materialId: populated?._id || String(req.materialId),
+        materialCode: req.materialCode,
+        materialName: req.materialName,
+        requiredQuantity: req.requiredQuantity,
+        allocatedQuantity: req.allocatedQuantity || 0,
+        currentStock: populated?.currentStock ?? 0,
+        unit: req.unit,
+        pickQty: remaining
+      }
+    })
+    pickVisible.value = true
+  } catch (error) {
+    console.error('Failed to load order for picking:', error)
+  }
+}
+
+const handlePickSubmit = async () => {
+  if (!pickOrder.value) return
+  const items = pickRows.value
+    .filter(r => r.pickQty > 0)
+    .map(r => ({ materialId: r.materialId, quantity: r.pickQty }))
+
+  if (items.length === 0) {
+    message.warning('请填写领用数量')
+    return
+  }
+
+  pickLoading.value = true
+  try {
+    const res = await pickMaterials(pickOrder.value._id, items)
+    message.success(res.message || '领料成功')
+    pickVisible.value = false
+    fetchData()
+  } catch (error) {
+    console.error('Failed to pick materials:', error)
+  } finally {
+    pickLoading.value = false
+  }
+}
+
+const handleComplete = (record: ProductionOrder) => {
+  completeOrder.value = record
+  completeQty.value = round4(record.quantity - (record.completedQuantity || 0))
+  completeVisible.value = true
+}
+
+const handleCompleteSubmit = async () => {
+  if (!completeOrder.value) return
+  if (!completeQty.value || completeQty.value <= 0) {
+    message.warning('请输入完工数量')
+    return
+  }
+  if (completeQty.value > completeRemaining.value) {
+    message.warning('完工数量不能超过待完工数量')
+    return
+  }
+
+  completeLoading.value = true
+  try {
+    const res = await completeProduction(completeOrder.value._id, completeQty.value)
+    message.success(res.message || '完工上报成功')
+    completeVisible.value = false
+    fetchData()
+  } catch (error) {
+    console.error('Failed to complete production:', error)
+  } finally {
+    completeLoading.value = false
   }
 }
 
@@ -238,7 +413,7 @@ const handleSubmit = async () => {
   try {
     await formRef.value.validate()
     modalLoading.value = true
-    
+
     if (isEdit.value) {
       await updateProductionOrder(currentId.value, formData.value)
       message.success('更新成功')
@@ -246,7 +421,7 @@ const handleSubmit = async () => {
       await createProductionOrder(formData.value)
       message.success('创建成功')
     }
-    
+
     modalVisible.value = false
     fetchData()
   } catch (error) {
@@ -288,7 +463,7 @@ onMounted(() => {
     <div class="page-header">
       <div class="page-title">生产工单管理</div>
     </div>
-    
+
     <div class="card" style="padding: 20px;">
       <div class="table-toolbar">
         <div class="table-search">
@@ -328,7 +503,7 @@ onMounted(() => {
           新建工单
         </a-button>
       </div>
-      
+
       <a-table
         :columns="columns"
         :data-source="dataSource"
@@ -341,11 +516,12 @@ onMounted(() => {
           showQuickJumper: true,
           showTotal: (total) => `共 ${total} 条`
         }"
-        :scroll="{ x: 1200 }"
+        :scroll="{ x: 1500 }"
+        row-key="_id"
         @change="handleTableChange"
       />
     </div>
-    
+
     <a-modal
       v-model:open="modalVisible"
       :title="isEdit ? '编辑生产工单' : '新建生产工单'"
@@ -412,17 +588,77 @@ onMounted(() => {
             </a-form-item>
           </a-col>
         </a-row>
-        
+
         <a-form-item label="备注">
           <a-textarea v-model:value="formData.remarks" :rows="3" placeholder="请输入备注" />
         </a-form-item>
       </a-form>
     </a-modal>
-    
+
+    <a-modal
+      v-model:open="pickVisible"
+      title="生产领料"
+      :width="880"
+      :confirm-loading="pickLoading"
+      ok-text="确认领料"
+      @ok="handlePickSubmit"
+      @cancel="pickVisible = false"
+    >
+      <a-alert
+        v-if="pickShortage"
+        type="error"
+        show-icon
+        style="margin-bottom: 12px;"
+        message="存在库存不足的物料（红色行）：缺料不能领料，请先通过物料入库补足库存，或减少本次领用数量"
+      />
+      <a-alert
+        v-else
+        type="info"
+        show-icon
+        style="margin-bottom: 12px;"
+        message="领料时将校验库存并实时扣减、生成出库流水；工单首次领料将自动投产"
+      />
+      <a-table
+        :columns="pickColumns"
+        :data-source="pickRows"
+        :pagination="false"
+        size="small"
+        row-key="materialId"
+      />
+    </a-modal>
+
+    <a-modal
+      v-model:open="completeVisible"
+      title="完工上报"
+      :width="560"
+      :confirm-loading="completeLoading"
+      ok-text="确认完工"
+      @ok="handleCompleteSubmit"
+      @cancel="completeVisible = false"
+    >
+      <a-descriptions v-if="completeOrder" :column="1" bordered size="small">
+        <a-descriptions-item label="工单号">{{ completeOrder.orderNo }}</a-descriptions-item>
+        <a-descriptions-item label="产品">{{ completeOrder.productName }}（{{ completeOrder.productCode }}）</a-descriptions-item>
+        <a-descriptions-item label="计划数量">{{ completeOrder.quantity }} {{ completeOrder.unit }}</a-descriptions-item>
+        <a-descriptions-item label="已完工数量">{{ completeOrder.completedQuantity || 0 }} {{ completeOrder.unit }}</a-descriptions-item>
+        <a-descriptions-item label="待完工数量">{{ completeRemaining }} {{ completeOrder.unit }}</a-descriptions-item>
+      </a-descriptions>
+      <a-form layout="vertical" style="margin-top: 16px;">
+        <a-form-item label="本次完工数量">
+          <a-input-number v-model:value="completeQty" :min="0.01" :max="completeRemaining" style="width: 100%;" />
+        </a-form-item>
+      </a-form>
+      <a-alert
+        type="info"
+        show-icon
+        message="完工后系统将：按完工进度扣减物料库存（未领部分自动倒冲扣料）、成品办理入库、更新完成数量；工单全部完工时自动结案，并联动推进关联销售订单状态"
+      />
+    </a-modal>
+
     <a-modal
       v-model:open="detailVisible"
       title="工单详情"
-      :width="800"
+      :width="860"
       :footer="null"
     >
       <div v-if="currentOrder">
@@ -446,7 +682,24 @@ onMounted(() => {
           <a-descriptions-item label="实际开始">{{ currentOrder.actualStartDate ? dayjs(currentOrder.actualStartDate).format('YYYY-MM-DD') : '-' }}</a-descriptions-item>
           <a-descriptions-item label="实际完成">{{ currentOrder.actualEndDate ? dayjs(currentOrder.actualEndDate).format('YYYY-MM-DD') : '-' }}</a-descriptions-item>
         </a-descriptions>
-        
+
+        <a-divider orientation="left">完工进度</a-divider>
+        <a-progress
+          :percent="Math.min(100, Math.round(((currentOrder.completedQuantity || 0) / currentOrder.quantity) * 100))"
+          :status="currentOrder.status === 'completed' ? 'success' : 'active'"
+        />
+
+        <a-divider orientation="left">物料需求（MRP）</a-divider>
+        <a-table
+          v-if="currentOrder.materialRequirements && currentOrder.materialRequirements.length"
+          :columns="detailMaterialColumns"
+          :data-source="currentOrder.materialRequirements"
+          :pagination="false"
+          size="small"
+          row-key="materialCode"
+        />
+        <a-empty v-else description="暂无物料需求，请先在 MRP 页面计算" />
+
         <a-divider v-if="currentOrder.remarks" orientation="left">备注</a-divider>
         <p v-if="currentOrder.remarks" style="color: rgba(0,0,0,0.65);">{{ currentOrder.remarks }}</p>
       </div>

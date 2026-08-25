@@ -1,22 +1,41 @@
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
 import { message, Modal } from 'ant-design-vue'
+import { useRouter } from 'vue-router'
 import {
   getMaterials,
   getMaterial,
   createMaterial,
   updateMaterial,
-  deleteMaterial
+  deleteMaterial,
+  stockIn,
+  stockOut
 } from '@/services/material'
 import type { Material } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
+const router = useRouter()
 const loading = ref(false)
 const modalVisible = ref(false)
 const modalLoading = ref(false)
 const isEdit = ref(false)
 const currentId = ref('')
+
+const stockVisible = ref(false)
+const stockLoading = ref(false)
+const stockForm = ref({
+  materialId: '',
+  materialCode: '',
+  materialName: '',
+  type: 'in' as 'in' | 'out',
+  quantity: 1,
+  bizType: '采购入库',
+  remarks: ''
+})
+
+const inBizOptions = ['采购入库', '其他入库']
+const outBizOptions = ['其他出库']
 
 const queryParams = ref({
   keyword: '',
@@ -101,18 +120,32 @@ const columns = [
   {
     title: '操作',
     key: 'action',
-    width: 150,
+    width: 280,
     fixed: 'right' as const,
     customRender: ({ record }: { record: Material }) => {
-      if (!authStore.hasRole(['admin', 'manager'])) return h('span', '-')
-      return h('div', { style: { display: 'flex', gap: '8px' } }, [
-        h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
-        h('a-divider', { type: 'vertical' }),
-        h('a', {
-          onClick: () => handleDelete(record._id),
-          style: { cursor: 'pointer', color: '#ff4d4f' }
-        }, '删除')
-      ])
+      const items: any[] = [
+        h('a', { onClick: () => goTransactions(record.materialCode), style: { cursor: 'pointer' } }, '流水')
+      ]
+
+      if (authStore.hasRole(['admin', 'manager'])) {
+        items.unshift(
+          h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
+          h('a-divider', { type: 'vertical' }),
+          h('a', { onClick: () => handleStock(record, 'in'), style: { cursor: 'pointer', color: '#52c41a' } }, '入库'),
+          h('a-divider', { type: 'vertical' }),
+          h('a', { onClick: () => handleStock(record, 'out'), style: { cursor: 'pointer', color: '#fa8c16' } }, '出库'),
+          h('a-divider', { type: 'vertical' })
+        )
+        items.push(
+          h('a-divider', { type: 'vertical' }),
+          h('a', {
+            onClick: () => handleDelete(record._id),
+            style: { cursor: 'pointer', color: '#ff4d4f' }
+          }, '删除')
+        )
+      }
+
+      return h('div', { style: { display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'nowrap' } }, items)
     }
   }
 ]
@@ -178,7 +211,7 @@ const handleSubmit = async () => {
   try {
     await formRef.value.validate()
     modalLoading.value = true
-    
+
     if (isEdit.value) {
       await updateMaterial(currentId.value, formData.value)
       message.success('更新成功')
@@ -186,7 +219,7 @@ const handleSubmit = async () => {
       await createMaterial(formData.value)
       message.success('创建成功')
     }
-    
+
     modalVisible.value = false
     fetchData()
   } catch (error) {
@@ -194,6 +227,48 @@ const handleSubmit = async () => {
   } finally {
     modalLoading.value = false
   }
+}
+
+const handleStock = (record: Material, type: 'in' | 'out') => {
+  stockForm.value = {
+    materialId: record._id,
+    materialCode: record.materialCode,
+    materialName: record.materialName,
+    type,
+    quantity: 1,
+    bizType: type === 'in' ? '采购入库' : '其他出库',
+    remarks: ''
+  }
+  stockVisible.value = true
+}
+
+const handleStockSubmit = async () => {
+  if (!stockForm.value.quantity || stockForm.value.quantity <= 0) {
+    message.warning('请输入大于0的数量')
+    return
+  }
+  stockLoading.value = true
+  try {
+    const payload = {
+      quantity: stockForm.value.quantity,
+      bizType: stockForm.value.bizType,
+      remarks: stockForm.value.remarks
+    }
+    const res = stockForm.value.type === 'in'
+      ? await stockIn(stockForm.value.materialId, payload)
+      : await stockOut(stockForm.value.materialId, payload)
+    message.success(res.message || (stockForm.value.type === 'in' ? '入库成功' : '出库成功'))
+    stockVisible.value = false
+    fetchData()
+  } catch (error) {
+    console.error('Failed to process stock movement:', error)
+  } finally {
+    stockLoading.value = false
+  }
+}
+
+const goTransactions = (materialCode?: string) => {
+  router.push({ path: '/stock-transactions', query: materialCode ? { keyword: materialCode } : {} })
 }
 
 const handleTableChange = (pagination: any) => {
@@ -262,14 +337,20 @@ onMounted(() => {
           </a-select>
           <a-button @click="handleReset">重置</a-button>
         </div>
-        <a-button
-          v-if="authStore.hasRole(['admin', 'manager'])"
-          type="primary"
-          @click="handleAdd"
-        >
-          <PlusOutlined />
-          新建物料
-        </a-button>
+        <a-space>
+          <a-button @click="goTransactions()">
+            <ProfileOutlined />
+            出入库流水
+          </a-button>
+          <a-button
+            v-if="authStore.hasRole(['admin', 'manager'])"
+            type="primary"
+            @click="handleAdd"
+          >
+            <PlusOutlined />
+            新建物料
+          </a-button>
+        </a-space>
       </div>
       
       <a-table
@@ -331,7 +412,10 @@ onMounted(() => {
           </a-col>
           <a-col :span="8">
             <a-form-item label="当前库存">
-              <a-input-number v-model:value="formData.currentStock" :min="0" style="width: 100%;" />
+              <a-input-number v-model:value="formData.currentStock" :min="0" style="width: 100%;" :disabled="isEdit" />
+              <div v-if="isEdit" style="font-size: 12px; color: rgba(0,0,0,0.45);">
+                库存不能直接修改，请通过「入库/出库」操作调整并自动留痕
+              </div>
             </a-form-item>
           </a-col>
           <a-col :span="8">
@@ -363,6 +447,53 @@ onMounted(() => {
           <a-textarea v-model:value="formData.remarks" :rows="3" placeholder="请输入备注" />
         </a-form-item>
       </a-form>
+    </a-modal>
+
+    <a-modal
+      v-model:open="stockVisible"
+      :title="stockForm.type === 'in' ? '物料入库' : '物料出库'"
+      :width="520"
+      :confirm-loading="stockLoading"
+      :ok-text="stockForm.type === 'in' ? '确认入库' : '确认出库'"
+      @ok="handleStockSubmit"
+      @cancel="stockVisible = false"
+    >
+      <a-descriptions :column="1" bordered size="small" style="margin-bottom: 16px;">
+        <a-descriptions-item label="物料编码">{{ stockForm.materialCode }}</a-descriptions-item>
+        <a-descriptions-item label="物料名称">{{ stockForm.materialName }}</a-descriptions-item>
+      </a-descriptions>
+      <a-form layout="vertical">
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item :label="stockForm.type === 'in' ? '入库数量' : '出库数量'">
+              <a-input-number v-model:value="stockForm.quantity" :min="0.01" style="width: 100%;" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="业务类型">
+              <a-select v-model:value="stockForm.bizType">
+                <a-select-option
+                  v-for="opt in (stockForm.type === 'in' ? inBizOptions : outBizOptions)"
+                  :key="opt"
+                  :value="opt"
+                >
+                  {{ opt }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <a-form-item label="备注">
+          <a-textarea v-model:value="stockForm.remarks" :rows="2" placeholder="请输入备注" />
+        </a-form-item>
+      </a-form>
+      <a-alert
+        :type="stockForm.type === 'in' ? 'success' : 'warning'"
+        show-icon
+        :message="stockForm.type === 'in'
+          ? '入库后库存增加，并自动生成入库流水记录'
+          : '出库时校验库存，库存不足将拒绝出库，并自动生成出库流水记录'"
+      />
     </a-modal>
   </div>
 </template>
