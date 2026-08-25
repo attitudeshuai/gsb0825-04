@@ -36,3 +36,17 @@ export const deleteMaterial = (id: string): Promise<ApiResponse<void>> => {
 export const getLowStockMaterials = (): Promise<ApiResponse<Material[]>> => {
   return request.get('/materials/stats/low-stock')
 }
+
+export interface StockMovementData {
+  quantity: number
+  bizType?: string
+  remarks?: string
+}
+
+export const stockIn = (id: string, data: StockMovementData): Promise<ApiResponse<any>> => {
+  return request.post(`/materials/${id}/stock-in`, data)
+}
+
+export const stockOut = (id: string, data: StockMovementData): Promise<ApiResponse<any>> => {
+  return request.post(`/materials/${id}/stock-out`, data)
+}

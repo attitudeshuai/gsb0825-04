@@ -37,13 +37,44 @@ export interface SalesOrder {
   updatedAt: string
 }
 
+export interface MaterialRequirementMaterial {
+  _id: string
+  materialCode?: string
+  materialName?: string
+  currentStock?: number
+  safetyStock?: number
+  unit?: string
+}
+
 export interface MaterialRequirement {
-  materialId: string
+  materialId: string | MaterialRequirementMaterial
   materialCode: string
   materialName: string
   requiredQuantity: number
   allocatedQuantity: number
+  returnedQuantity?: number
   unit: string
+}
+
+export interface StockTransaction {
+  _id: string
+  transactionNo: string
+  type: 'inbound' | 'outbound'
+  bizType: string
+  materialId: string | Material
+  materialCode: string
+  materialName: string
+  unit: string
+  quantity: number
+  balanceAfter: number
+  refType?: string
+  refId?: string
+  refNo?: string
+  batchNo?: string
+  operator?: string | User
+  remarks?: string
+  createdAt: string
+  updatedAt?: string
 }
 
 export interface ProductionOrder {

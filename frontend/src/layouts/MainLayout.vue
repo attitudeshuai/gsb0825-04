@@ -11,6 +11,7 @@ import {
   TableOutlined,
   CalculatorOutlined,
   TeamOutlined,
+  SwapOutlined,
   DownOutlined,
   UserOutlined,
   LogoutOutlined
@@ -44,6 +45,11 @@ const menuItems: MenuProps['items'] = [
     key: '/materials',
     icon: h(InboxOutlined),
     label: '物料管理'
+  },
+  {
+    key: '/stock-transactions',
+    icon: h(SwapOutlined),
+    label: '出入库流水'
   },
   {
     key: '/boms',

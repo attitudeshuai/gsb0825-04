@@ -36,7 +36,8 @@ const handleCalculate = async () => {
   try {
     const response = await calculateMrp(selectedOrderId.value)
     mrpResult.value = response.data
-    message.success('计算完成')
+    message.success(response.message || '计算完成')
+    fetchProductionOrders()
   } catch (error) {
     console.error('Failed to calculate MRP:', error)
   } finally {
@@ -49,7 +50,8 @@ const handleBatchCalculate = async () => {
   try {
     const response = await calculateBatchMrp('pending')
     batchMrpResult.value = response.data
-    message.success('批量计算完成')
+    message.success(response.message || '批量计算完成')
+    fetchProductionOrders()
   } catch (error) {
     console.error('Failed to calculate batch MRP:', error)
   } finally {
@@ -117,6 +119,15 @@ onMounted(() => {
         </div>
         
         <div v-if="mrpResult" class="card" style="padding: 20px;">
+          <a-alert
+            v-if="mrpResult.persisted"
+            :type="mrpResult.ready ? 'success' : 'warning'"
+            show-icon
+            style="margin-bottom: 16px;"
+            :message="mrpResult.ready
+              ? '物料需求已写回工单，工单已置为「就绪（可投产）」，可到【生产工单】页面执行领料投产'
+              : '物料需求已写回工单，但存在缺料，工单保持「待处理」，请先通过物料入库补足库存后再领料投产'"
+          />
           <a-descriptions title="计算结果概览" :column="4" bordered size="small">
             <a-descriptions-item label="工单号">
               {{ mrpResult.productionOrder?.orderNo }}
@@ -199,6 +210,13 @@ onMounted(() => {
         </div>
         
         <div v-if="batchMrpResult" class="card" style="padding: 20px;">
+          <a-alert
+            v-if="batchMrpResult.orderResults"
+            :type="batchMrpResult.summary.readyOrders > 0 ? 'success' : 'warning'"
+            show-icon
+            style="margin-bottom: 16px;"
+            :message="`物料需求已批量写回工单：${batchMrpResult.summary.readyOrders} 张工单已置为可投产，${batchMrpResult.summary.shortageOrders} 张工单缺料待补库${batchMrpResult.summary.noBomOrders ? `，${batchMrpResult.summary.noBomOrders} 张工单未配置BOM` : ''}`"
+          />
           <a-descriptions title="批量计算结果" :column="4" bordered size="small">
             <a-descriptions-item label="工单总数">
               {{ batchMrpResult.summary?.totalOrders }}

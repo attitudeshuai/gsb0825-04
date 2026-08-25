@@ -16,6 +16,10 @@ const materialRequirementSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  returnedQuantity: {
+    type: Number,
+    default: 0
+  },
   unit: String
 });
 
