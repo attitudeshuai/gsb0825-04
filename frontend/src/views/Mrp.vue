@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted, h, computed } from 'vue'
 import { message } from 'ant-design-vue'
-import { calculateMrp, calculateBatchMrp } from '@/services/mrp'
+import { calculateMrp, calculateBatchMrp, applyMrp } from '@/services/mrp'
 import { getProductionOrders } from '@/services/productionOrder'
 import type { ProductionOrder } from '@/types'
 
 const loading = ref(false)
 const calculating = ref(false)
 const batchCalculating = ref(false)
+const applying = ref(false)
 const productionOrders = ref<ProductionOrder[]>([])
 const mrpResult = ref<any>(null)
 const batchMrpResult = ref<any>(null)
@@ -57,6 +58,25 @@ const handleBatchCalculate = async () => {
   }
 }
 
+const handleApply = async () => {
+  if (!selectedOrderId.value) {
+    message.warning('请选择生产工单')
+    return
+  }
+  applying.value = true
+  try {
+    const response = await applyMrp(selectedOrderId.value)
+    message.success(response.message || '已写回工单并置为可投产')
+    await fetchProductionOrders()
+    selectedOrderId.value = ''
+    mrpResult.value = null
+  } catch (error) {
+    console.error('Failed to apply MRP:', error)
+  } finally {
+    applying.value = false
+  }
+}
+
 const shortageCount = computed(() => {
   return mrpResult.value?.materialRequirements?.filter((m: any) => m.status === 'insufficient').length || 0
 })
@@ -101,7 +121,7 @@ onMounted(() => {
                   </a-select>
                 </a-form-item>
               </a-col>
-              <a-col :span="6">
+              <a-col :span="12">
                 <a-button
                   type="primary"
                   :loading="calculating"
@@ -110,6 +130,14 @@ onMounted(() => {
                 >
                   <CalculatorOutlined />
                   开始计算
+                </a-button>
+                <a-button
+                  v-if="mrpResult"
+                  :loading="applying"
+                  @click="handleApply"
+                  style="margin-top: 4px; margin-left: 8px;"
+                >
+                  写回工单并置为可投产
                 </a-button>
               </a-col>
             </a-row>

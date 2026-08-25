@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
 import { message, Modal } from 'ant-design-vue'
+import dayjs from 'dayjs'
 import {
   getMaterials,
   getMaterial,
   createMaterial,
   updateMaterial,
-  deleteMaterial
+  deleteMaterial,
+  adjustMaterialStock,
+  getMaterialTransactions
 } from '@/services/material'
 import type { Material } from '@/types'
 import { useAuthStore } from '@/stores/auth'
@@ -17,6 +20,71 @@ const modalVisible = ref(false)
 const modalLoading = ref(false)
 const isEdit = ref(false)
 const currentId = ref('')
+
+// 库存调整弹窗
+const adjustVisible = ref(false)
+const adjustLoading = ref(false)
+const adjustMaterial = ref<Material | null>(null)
+const adjustForm = ref<{ type: 'in' | 'out'; quantity: number; remarks: string }>({
+  type: 'in',
+  quantity: 1,
+  remarks: ''
+})
+
+// 出入库流水弹窗
+const txnVisible = ref(false)
+const txnLoading = ref(false)
+const txnList = ref<any[]>([])
+const txnMaterial = ref<Material | null>(null)
+
+const sourceLabels: Record<string, string> = {
+  picking: '工单领料',
+  backflush: '完工倒冲',
+  production_in: '成品入库',
+  adjustment: '手动调整'
+}
+
+const openAdjust = (record: Material) => {
+  adjustMaterial.value = record
+  adjustForm.value = { type: 'in', quantity: 1, remarks: '' }
+  adjustVisible.value = true
+}
+
+const submitAdjust = async () => {
+  if (!adjustMaterial.value || !(adjustForm.value.quantity > 0)) {
+    message.warning('请输入有效的调整数量')
+    return
+  }
+  adjustLoading.value = true
+  try {
+    const res = await adjustMaterialStock(adjustMaterial.value._id, {
+      type: adjustForm.value.type,
+      quantity: adjustForm.value.quantity,
+      remarks: adjustForm.value.remarks
+    })
+    message.success(res.message || '库存调整成功')
+    adjustVisible.value = false
+    fetchData()
+  } catch (error) {
+    console.error('Failed to adjust stock:', error)
+  } finally {
+    adjustLoading.value = false
+  }
+}
+
+const openTransactions = async (record: Material) => {
+  txnMaterial.value = record
+  txnVisible.value = true
+  txnLoading.value = true
+  try {
+    const res = await getMaterialTransactions(record._id, { pageSize: 50 })
+    txnList.value = res.data.list
+  } catch (error) {
+    console.error('Failed to fetch transactions:', error)
+  } finally {
+    txnLoading.value = false
+  }
+}
 
 const queryParams = ref({
   keyword: '',
@@ -101,18 +169,24 @@ const columns = [
   {
     title: '操作',
     key: 'action',
-    width: 150,
+    width: 220,
     fixed: 'right' as const,
     customRender: ({ record }: { record: Material }) => {
-      if (!authStore.hasRole(['admin', 'manager'])) return h('span', '-')
-      return h('div', { style: { display: 'flex', gap: '8px' } }, [
-        h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
-        h('a-divider', { type: 'vertical' }),
-        h('a', {
+      const actions: any[] = [
+        h('a', { onClick: () => openTransactions(record), style: { cursor: 'pointer' } }, '流水')
+      ]
+      if (authStore.hasRole(['admin', 'manager'])) {
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => openAdjust(record), style: { cursor: 'pointer' } }, '库存调整'))
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'))
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', {
           onClick: () => handleDelete(record._id),
           style: { cursor: 'pointer', color: '#ff4d4f' }
-        }, '删除')
-      ])
+        }, '删除'))
+      }
+      return h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, actions)
     }
   }
 ]
@@ -331,7 +405,8 @@ onMounted(() => {
           </a-col>
           <a-col :span="8">
             <a-form-item label="当前库存">
-              <a-input-number v-model:value="formData.currentStock" :min="0" style="width: 100%;" />
+              <a-input-number v-model:value="formData.currentStock" :min="0" style="width: 100%;" :disabled="isEdit" />
+              <span v-if="isEdit" style="color: rgba(0,0,0,0.45); font-size: 12px;">库存变动请使用"库存调整"，以保留出入库流水</span>
             </a-form-item>
           </a-col>
           <a-col :span="8">
@@ -363,6 +438,72 @@ onMounted(() => {
           <a-textarea v-model:value="formData.remarks" :rows="3" placeholder="请输入备注" />
         </a-form-item>
       </a-form>
+    </a-modal>
+
+    <a-modal
+      v-model:open="adjustVisible"
+      title="库存调整"
+      :width="480"
+      :confirm-loading="adjustLoading"
+      @ok="submitAdjust"
+      @cancel="adjustVisible = false"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="物料">
+          <span>{{ adjustMaterial?.materialCode }} - {{ adjustMaterial?.materialName }}（当前库存 {{ adjustMaterial?.currentStock }} {{ adjustMaterial?.unit }}）</span>
+        </a-form-item>
+        <a-form-item label="调整类型">
+          <a-radio-group v-model:value="adjustForm.type">
+            <a-radio-button value="in">入库(+)</a-radio-button>
+            <a-radio-button value="out">出库(-)</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item label="数量">
+          <a-input-number v-model:value="adjustForm.quantity" :min="0.01" style="width: 100%;" />
+        </a-form-item>
+        <a-form-item label="备注">
+          <a-textarea v-model:value="adjustForm.remarks" :rows="2" placeholder="调整原因，如盘盈/盘亏" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <a-modal
+      v-model:open="txnVisible"
+      :title="`出入库流水 - ${txnMaterial?.materialName || ''}`"
+      :width="800"
+      :footer="null"
+    >
+      <a-table
+        :loading="txnLoading"
+        :columns="[
+          {
+            title: '时间',
+            dataIndex: 'createdAt',
+            key: 'createdAt',
+            customRender: ({ value }: { value: string }) => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '-'
+          },
+          {
+            title: '类型',
+            dataIndex: 'type',
+            key: 'type',
+            customRender: ({ value }: { value: string }) => h('a-tag', { color: value === 'in' ? 'success' : 'error' }, { default: () => value === 'in' ? '入库' : '出库' })
+          },
+          {
+            title: '业务来源',
+            dataIndex: 'source',
+            key: 'source',
+            customRender: ({ value }: { value: string }) => sourceLabels[value] || value
+          },
+          { title: '数量', dataIndex: 'quantity', key: 'quantity' },
+          { title: '变动前', dataIndex: 'stockBefore', key: 'stockBefore' },
+          { title: '变动后', dataIndex: 'stockAfter', key: 'stockAfter' },
+          { title: '关联单据', dataIndex: 'refNo', key: 'refNo', customRender: ({ value }: { value: string }) => value || '-' }
+        ]"
+        :data-source="txnList"
+        :pagination="false"
+        row-key="_id"
+        size="small"
+      />
     </a-modal>
   </div>
 </template>

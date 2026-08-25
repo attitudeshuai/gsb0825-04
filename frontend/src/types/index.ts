@@ -110,6 +110,26 @@ export interface Bom {
   updatedAt: string
 }
 
+export interface StockTransaction {
+  _id: string
+  materialId: string
+  materialCode: string
+  materialName: string
+  type: 'in' | 'out'
+  source: 'picking' | 'backflush' | 'production_in' | 'adjustment'
+  quantity: number
+  stockBefore: number
+  stockAfter: number
+  unit?: string
+  refType: 'production_order' | 'manual'
+  refId?: string
+  refNo?: string
+  operator?: string | User
+  remarks?: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface ApiResponse<T = any> {
   success: boolean
   data: T
