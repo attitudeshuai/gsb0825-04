@@ -36,3 +36,16 @@ export const updateProductionOrderStatus = (id: string, status: string): Promise
 export const getProductionOrderStats = (): Promise<ApiResponse<any[]>> => {
   return request.get('/production-orders/stats/summary')
 }
+
+export interface IssueItem {
+  materialId: string
+  quantity: number
+}
+
+export const issueMaterials = (id: string, items?: IssueItem[]): Promise<ApiResponse<ProductionOrder>> => {
+  return request.post(`/production-orders/${id}/issue`, { items })
+}
+
+export const completeProductionOrder = (id: string, quantity?: number): Promise<ApiResponse<ProductionOrder>> => {
+  return request.post(`/production-orders/${id}/complete`, { quantity })
+}

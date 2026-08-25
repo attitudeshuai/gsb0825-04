@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, h, computed } from 'vue'
 import { message } from 'ant-design-vue'
-import { calculateMrp, calculateBatchMrp } from '@/services/mrp'
+import { calculateMrp, calculateBatchMrp, applyMrp } from '@/services/mrp'
 import { getProductionOrders } from '@/services/productionOrder'
 import type { ProductionOrder } from '@/types'
 
@@ -57,6 +57,28 @@ const handleBatchCalculate = async () => {
   }
 }
 
+const applying = ref(false)
+
+const handleApply = async () => {
+  if (!selectedOrderId.value) {
+    message.warning('请先选择并计算生产工单')
+    return
+  }
+
+  applying.value = true
+  try {
+    await applyMrp(selectedOrderId.value)
+    message.success('MRP结果已写回工单，工单已置为可投产状态')
+    mrpResult.value = null
+    selectedOrderId.value = ''
+    fetchProductionOrders()
+  } catch (error) {
+    console.error('Failed to apply MRP:', error)
+  } finally {
+    applying.value = false
+  }
+}
+
 const shortageCount = computed(() => {
   return mrpResult.value?.materialRequirements?.filter((m: any) => m.status === 'insufficient').length || 0
 })
@@ -101,16 +123,26 @@ onMounted(() => {
                   </a-select>
                 </a-form-item>
               </a-col>
-              <a-col :span="6">
-                <a-button
-                  type="primary"
-                  :loading="calculating"
-                  @click="handleCalculate"
-                  style="margin-top: 4px;"
-                >
-                  <CalculatorOutlined />
-                  开始计算
-                </a-button>
+              <a-col :span="12">
+                <a-space style="margin-top: 4px;">
+                  <a-button
+                    type="primary"
+                    :loading="calculating"
+                    @click="handleCalculate"
+                  >
+                    <CalculatorOutlined />
+                    开始计算
+                  </a-button>
+                  <a-button
+                    v-if="mrpResult"
+                    type="primary"
+                    ghost
+                    :loading="applying"
+                    @click="handleApply"
+                  >
+                    写回工单并投产
+                  </a-button>
+                </a-space>
               </a-col>
             </a-row>
           </a-space>

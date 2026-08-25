@@ -110,6 +110,23 @@ export interface Bom {
   updatedAt: string
 }
 
+export interface InventoryTransaction {
+  _id: string
+  materialId: string
+  materialCode: string
+  materialName: string
+  type: 'in' | 'out'
+  quantity: number
+  balanceAfter: number
+  sourceType: 'manual' | 'issue' | 'backflush'
+  productionOrderId?: string
+  productionOrderNo?: string
+  operator?: string | User
+  remarks?: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface ApiResponse<T = any> {
   success: boolean
   data: T

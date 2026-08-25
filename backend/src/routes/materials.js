@@ -91,9 +91,21 @@ async function materialRoutes(fastify, options) {
     preHandler: [fastify.authenticate, fastify.authorize(['admin', 'manager'])]
   }, async (request, reply) => {
     try {
+      // 字段白名单：currentStock 只能通过 /api/inventory/adjust 调整并留流水
+      const allowedFields = [
+        'materialCode', 'materialName', 'category', 'unit', 'spec',
+        'safetyStock', 'unitPrice', 'supplier', 'status', 'remarks'
+      ];
+      const updateData = {};
+      for (const field of allowedFields) {
+        if (request.body[field] !== undefined) {
+          updateData[field] = request.body[field];
+        }
+      }
+
       const material = await Material.findByIdAndUpdate(
         request.params.id,
-        request.body,
+        updateData,
         { new: true, runValidators: true }
       );
 

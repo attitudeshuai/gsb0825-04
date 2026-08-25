@@ -11,6 +11,7 @@ const productionOrderRoutes = require('./routes/productionOrders');
 const materialRoutes = require('./routes/materials');
 const bomRoutes = require('./routes/boms');
 const mrpRoutes = require('./routes/mrp');
+const inventoryRoutes = require('./routes/inventory');
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/production_scheduling';
 const JWT_SECRET = process.env.JWT_SECRET || 'production-scheduling-secret-key';
@@ -65,6 +66,7 @@ fastify.register(productionOrderRoutes);
 fastify.register(materialRoutes);
 fastify.register(bomRoutes);
 fastify.register(mrpRoutes);
+fastify.register(inventoryRoutes);
 
 async function connectWithRetry() {
   let attempts = 0;

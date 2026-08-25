@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, h } from 'vue'
 import { message, Modal } from 'ant-design-vue'
+import dayjs from 'dayjs'
 import {
   getMaterials,
   getMaterial,
@@ -8,7 +9,8 @@ import {
   updateMaterial,
   deleteMaterial
 } from '@/services/material'
-import type { Material } from '@/types'
+import { adjustStock, getInventoryTransactions } from '@/services/inventory'
+import type { Material, InventoryTransaction } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
@@ -101,18 +103,26 @@ const columns = [
   {
     title: '操作',
     key: 'action',
-    width: 150,
+    width: 240,
     fixed: 'right' as const,
     customRender: ({ record }: { record: Material }) => {
-      if (!authStore.hasRole(['admin', 'manager'])) return h('span', '-')
-      return h('div', { style: { display: 'flex', gap: '8px' } }, [
-        h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
+      const actions = [
+        h('a', { onClick: () => openAdjustModal(record), style: { cursor: 'pointer' } }, '出入库'),
         h('a-divider', { type: 'vertical' }),
-        h('a', {
-          onClick: () => handleDelete(record._id),
-          style: { cursor: 'pointer', color: '#ff4d4f' }
-        }, '删除')
-      ])
+        h('a', { onClick: () => openTransactionDrawer(record), style: { cursor: 'pointer' } }, '流水')
+      ]
+      if (authStore.hasRole(['admin', 'manager'])) {
+        actions.push(
+          h('a-divider', { type: 'vertical' }),
+          h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
+          h('a-divider', { type: 'vertical' }),
+          h('a', {
+            onClick: () => handleDelete(record._id),
+            style: { cursor: 'pointer', color: '#ff4d4f' }
+          }, '删除')
+        )
+      }
+      return h('div', { style: { display: 'flex', gap: '8px' } }, actions)
     }
   }
 ]
@@ -205,6 +215,115 @@ const handleTableChange = (pagination: any) => {
 const handleSearch = () => {
   queryParams.value.page = 1
   fetchData()
+}
+
+// ---------- 手工出入库 ----------
+const adjustVisible = ref(false)
+const adjustLoading = ref(false)
+const adjustForm = ref({
+  materialId: '',
+  materialName: '',
+  currentStock: 0,
+  unit: '',
+  type: 'in' as 'in' | 'out',
+  quantity: 1,
+  remarks: ''
+})
+
+const openAdjustModal = (record: Material) => {
+  adjustForm.value = {
+    materialId: record._id,
+    materialName: record.materialName,
+    currentStock: record.currentStock,
+    unit: record.unit,
+    type: 'in',
+    quantity: 1,
+    remarks: ''
+  }
+  adjustVisible.value = true
+}
+
+const submitAdjust = async () => {
+  if (!adjustForm.value.quantity || adjustForm.value.quantity <= 0) {
+    message.warning('数量必须大于0')
+    return
+  }
+  if (adjustForm.value.type === 'out' && adjustForm.value.quantity > adjustForm.value.currentStock) {
+    message.error(`出库数量不能超过当前库存 ${adjustForm.value.currentStock}${adjustForm.value.unit}`)
+    return
+  }
+
+  adjustLoading.value = true
+  try {
+    await adjustStock({
+      materialId: adjustForm.value.materialId,
+      type: adjustForm.value.type,
+      quantity: adjustForm.value.quantity,
+      remarks: adjustForm.value.remarks
+    })
+    message.success('操作成功，库存已更新')
+    adjustVisible.value = false
+    fetchData()
+  } catch (error) {
+    console.error('Failed to adjust stock:', error)
+  } finally {
+    adjustLoading.value = false
+  }
+}
+
+// ---------- 出入库流水 ----------
+const transactionVisible = ref(false)
+const transactionLoading = ref(false)
+const transactionMaterial = ref<Material | null>(null)
+const transactions = ref<InventoryTransaction[]>([])
+const transactionTotal = ref(0)
+const transactionQuery = ref({ page: 1, pageSize: 10 })
+
+const sourceTypeLabels: Record<string, string> = {
+  manual: '手工调整',
+  issue: '工单领料',
+  backflush: '完工倒冲'
+}
+
+const transactionColumns = [
+  { title: '时间', dataIndex: 'createdAt', key: 'createdAt', width: 160 },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 80 },
+  { title: '数量', dataIndex: 'quantity', key: 'quantity', width: 90 },
+  { title: '结存', dataIndex: 'balanceAfter', key: 'balanceAfter', width: 90 },
+  { title: '来源', dataIndex: 'sourceType', key: 'sourceType', width: 100 },
+  { title: '关联工单', dataIndex: 'productionOrderNo', key: 'productionOrderNo', width: 150 },
+  { title: '备注', dataIndex: 'remarks', key: 'remarks' }
+]
+
+const fetchTransactions = async () => {
+  if (!transactionMaterial.value) return
+  transactionLoading.value = true
+  try {
+    const response = await getInventoryTransactions({
+      materialId: transactionMaterial.value._id,
+      page: transactionQuery.value.page,
+      pageSize: transactionQuery.value.pageSize
+    })
+    transactions.value = response.data.list
+    transactionTotal.value = response.data.total
+  } catch (error) {
+    console.error('Failed to fetch transactions:', error)
+  } finally {
+    transactionLoading.value = false
+  }
+}
+
+const openTransactionDrawer = (record: Material) => {
+  transactionMaterial.value = record
+  transactionQuery.value = { page: 1, pageSize: 10 }
+  transactionVisible.value = true
+  fetchTransactions()
+}
+
+const handleTransactionTableChange = (pagination: any) => {
+  transactionQuery.value.page = pagination.current
+  transactionQuery.value.pageSize = pagination.pageSize
+  fetchTransactions()
 }
 
 const handleReset = () => {
@@ -364,5 +483,80 @@ onMounted(() => {
         </a-form-item>
       </a-form>
     </a-modal>
+
+    <a-modal
+      v-model:open="adjustVisible"
+      title="出入库"
+      :width="480"
+      :confirm-loading="adjustLoading"
+      ok-text="确认"
+      @ok="submitAdjust"
+      @cancel="adjustVisible = false"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="物料">
+          <span>{{ adjustForm.materialName }}（当前库存 {{ adjustForm.currentStock }}{{ adjustForm.unit }}）</span>
+        </a-form-item>
+        <a-form-item label="类型" required>
+          <a-radio-group v-model:value="adjustForm.type">
+            <a-radio-button value="in">入库</a-radio-button>
+            <a-radio-button value="out">出库</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item label="数量" required>
+          <a-input-number
+            v-model:value="adjustForm.quantity"
+            :min="1"
+            :max="adjustForm.type === 'out' ? adjustForm.currentStock : undefined"
+            style="width: 200px;"
+          />
+        </a-form-item>
+        <a-form-item label="备注">
+          <a-textarea v-model:value="adjustForm.remarks" :rows="2" placeholder="如：采购入库、盘亏出库" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <a-drawer
+      v-model:open="transactionVisible"
+      :title="`出入库流水 - ${transactionMaterial?.materialName || ''}`"
+      :width="860"
+    >
+      <a-table
+        :columns="transactionColumns"
+        :data-source="transactions"
+        :loading="transactionLoading"
+        :pagination="{
+          current: transactionQuery.page,
+          pageSize: transactionQuery.pageSize,
+          total: transactionTotal,
+          showTotal: (total) => `共 ${total} 条`
+        }"
+        size="small"
+        @change="handleTransactionTableChange"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'createdAt'">
+            {{ dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss') }}
+          </template>
+          <template v-else-if="column.key === 'type'">
+            <a-tag :color="record.type === 'in' ? 'success' : 'warning'">
+              {{ record.type === 'in' ? '入库' : '出库' }}
+            </a-tag>
+          </template>
+          <template v-else-if="column.key === 'quantity'">
+            <span :style="{ color: record.type === 'in' ? '#52c41a' : '#fa8c16', fontWeight: 500 }">
+              {{ record.type === 'in' ? '+' : '-' }}{{ record.quantity }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'sourceType'">
+            {{ sourceTypeLabels[record.sourceType] || record.sourceType }}
+          </template>
+          <template v-else-if="column.key === 'productionOrderNo'">
+            {{ record.productionOrderNo || '-' }}
+          </template>
+        </template>
+      </a-table>
+    </a-drawer>
   </div>
 </template>

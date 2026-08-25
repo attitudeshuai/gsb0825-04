@@ -88,6 +88,80 @@ async function mrpRoutes(fastify, options) {
     }
   });
 
+  fastify.post('/api/mrp/apply', {
+    preHandler: [fastify.authenticate]
+  }, async (request, reply) => {
+    try {
+      const { productionOrderId } = request.body;
+
+      const productionOrder = await ProductionOrder.findById(productionOrderId);
+      if (!productionOrder) {
+        return reply.status(404).send({
+          success: false,
+          message: '生产工单不存在'
+        });
+      }
+
+      if (!['pending', 'ready'].includes(productionOrder.status)) {
+        return reply.status(400).send({
+          success: false,
+          message: `工单当前状态为 ${productionOrder.status}，只有待处理/就绪状态的工单可以写入MRP结果`
+        });
+      }
+
+      const allocatedTotal = (productionOrder.materialRequirements || [])
+        .reduce((sum, m) => sum + (m.allocatedQuantity || 0), 0);
+      if (allocatedTotal > 0) {
+        return reply.status(400).send({
+          success: false,
+          message: '该工单已有领料记录，不能重新写入MRP结果'
+        });
+      }
+
+      const bom = await Bom.findOne({
+        productCode: productionOrder.productCode,
+        status: 'active'
+      });
+
+      if (!bom) {
+        return reply.status(404).send({
+          success: false,
+          message: '未找到该产品的BOM配置'
+        });
+      }
+
+      const materialRequirements = [];
+      for (const item of bom.items) {
+        const material = await Material.findById(item.materialId);
+        if (!material) continue;
+
+        materialRequirements.push({
+          materialId: material._id,
+          materialCode: material.materialCode,
+          materialName: material.materialName,
+          requiredQuantity: item.quantity * productionOrder.quantity,
+          allocatedQuantity: 0,
+          unit: material.unit
+        });
+      }
+
+      productionOrder.materialRequirements = materialRequirements;
+      productionOrder.status = 'ready';
+      await productionOrder.save();
+
+      return {
+        success: true,
+        data: productionOrder,
+        message: 'MRP结果已写回工单，工单已置为可投产状态'
+      };
+    } catch (error) {
+      return reply.status(400).send({
+        success: false,
+        message: error.message
+      });
+    }
+  });
+
   fastify.post('/api/mrp/calculate-batch', {
     preHandler: [fastify.authenticate]
   }, async (request, reply) => {
