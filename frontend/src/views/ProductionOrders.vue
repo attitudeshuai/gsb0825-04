@@ -9,7 +9,9 @@ import {
   createProductionOrder,
   updateProductionOrder,
   deleteProductionOrder,
-  updateProductionOrderStatus
+  updateProductionOrderStatus,
+  pickProductionOrder,
+  completeProductionOrder
 } from '@/services/productionOrder'
 import type { ProductionOrder } from '@/types'
 
@@ -120,28 +122,43 @@ const columns = [
   {
     title: '操作',
     key: 'action',
-    width: 200,
+    width: 280,
     fixed: 'right' as const,
-    customRender: ({ record }: { record: ProductionOrder }) => h('div', { style: { display: 'flex', gap: '8px' } }, [
-      h('a', { onClick: () => viewDetail(record._id), style: { cursor: 'pointer' } }, '详情'),
-      h('a-divider', { type: 'vertical' }),
-      h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑'),
-      h('a-divider', { type: 'vertical' }),
-      h('a-dropdown', { trigger: ['click'] }, {
+    customRender: ({ record }: { record: ProductionOrder }) => {
+      const actions: any[] = [
+        h('a', { onClick: () => viewDetail(record._id), style: { cursor: 'pointer' } }, '详情'),
+        h('a-divider', { type: 'vertical' }),
+        h('a', { onClick: () => handleEdit(record), style: { cursor: 'pointer' } }, '编辑')
+      ]
+      // 可投产/生产中的工单可领料
+      if (record.status === 'ready' || record.status === 'in_production') {
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => handlePick(record), style: { cursor: 'pointer' } }, '领料'))
+      }
+      // 可投产/生产中的工单可完工结案
+      if (record.status === 'ready' || record.status === 'in_production') {
+        actions.push(h('a-divider', { type: 'vertical' }))
+        actions.push(h('a', { onClick: () => handleComplete(record), style: { cursor: 'pointer', color: '#52c41a' } }, '完工'))
+      }
+      actions.push(h('a-divider', { type: 'vertical' }))
+      actions.push(h('a-dropdown', { trigger: ['click'] }, {
         default: () => h('a', { style: { cursor: 'pointer' } }, [
           '状态',
           h(DownOutlined)
         ]),
         overlay: () => h('a-menu', {}, {
-          default: () => statusOptions.filter(o => o.value !== record.status).map(opt =>
-            h('a-menu-item', {
-              key: opt.value,
-              onClick: () => changeStatus(record._id, opt.value)
-            }, { default: () => opt.label })
-          )
+          default: () => statusOptions
+            .filter(o => o.value !== record.status && o.value !== 'completed')
+            .map(opt =>
+              h('a-menu-item', {
+                key: opt.value,
+                onClick: () => changeStatus(record._id, opt.value)
+              }, { default: () => opt.label })
+            )
         })
-      })
-    ])
+      }))
+      return h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, actions)
+    }
   }
 ]
 
@@ -153,6 +170,65 @@ const changeStatus = async (id: string, status: string) => {
   } catch (error) {
     console.error('Failed to update status:', error)
   }
+}
+
+// 缺料提示弹窗
+const shortageVisible = ref(false)
+const shortageList = ref<any[]>([])
+const shortageTitle = ref('')
+
+const showShortage = (title: string, list: any[]) => {
+  shortageTitle.value = title
+  shortageList.value = list || []
+  shortageVisible.value = true
+}
+
+// 工单领料：领满剩余需求，缺料则弹出缺料清单
+const handlePick = (record: ProductionOrder) => {
+  Modal.confirm({
+    title: '确认领料',
+    content: `确定为工单 ${record.orderNo} 领用剩余物料需求？库存将被扣减并记录出库流水。`,
+    okText: '确认领料',
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        const res = await pickProductionOrder(record._id)
+        message.success(res.message || '领料成功')
+        fetchData()
+      } catch (error: any) {
+        const shortages = error?.response?.data?.data?.shortages
+        if (shortages?.length) {
+          showShortage('领料失败：以下物料库存不足', shortages)
+        } else {
+          console.error('Failed to pick:', error)
+        }
+      }
+    }
+  })
+}
+
+// 工单完工结案：倒冲余料+成品入库+联动销售订单
+const handleComplete = (record: ProductionOrder) => {
+  Modal.confirm({
+    title: '确认完工结案',
+    content: `确定将工单 ${record.orderNo} 结案？将倒冲未领用余料、成品入库、更新完成数量并联动销售订单。`,
+    okText: '确认完工',
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        const res = await completeProductionOrder(record._id)
+        message.success(res.message || '工单已完工结案')
+        fetchData()
+      } catch (error: any) {
+        const shortages = error?.response?.data?.data?.shortages
+        if (shortages?.length) {
+          showShortage('完工失败：余料库存不足', shortages)
+        } else {
+          console.error('Failed to complete:', error)
+        }
+      }
+    }
+  })
 }
 
 const fetchData = async () => {
@@ -449,7 +525,56 @@ onMounted(() => {
         
         <a-divider v-if="currentOrder.remarks" orientation="left">备注</a-divider>
         <p v-if="currentOrder.remarks" style="color: rgba(0,0,0,0.65);">{{ currentOrder.remarks }}</p>
+
+        <a-divider orientation="left">物料需求与领用</a-divider>
+        <a-table
+          v-if="currentOrder.materialRequirements && currentOrder.materialRequirements.length"
+          :columns="[
+            { title: '物料编码', dataIndex: 'materialCode', key: 'materialCode' },
+            { title: '物料名称', dataIndex: 'materialName', key: 'materialName' },
+            { title: '需求量', dataIndex: 'requiredQuantity', key: 'requiredQuantity' },
+            { title: '已领用', dataIndex: 'allocatedQuantity', key: 'allocatedQuantity' },
+            {
+              title: '未领用',
+              key: 'remaining',
+              customRender: ({ record }: { record: any }) => (record.requiredQuantity - (record.allocatedQuantity || 0))
+            },
+            { title: '单位', dataIndex: 'unit', key: 'unit' }
+          ]"
+          :data-source="currentOrder.materialRequirements"
+          :pagination="false"
+          row-key="materialCode"
+          size="small"
+        />
+        <a-empty v-else description="暂无物料需求，请先在 MRP 页面计算并写回工单" />
       </div>
+    </a-modal>
+
+    <a-modal
+      v-model:open="shortageVisible"
+      :title="shortageTitle"
+      :width="640"
+      :footer="null"
+    >
+      <a-table
+        :columns="[
+          { title: '物料编码', dataIndex: 'materialCode', key: 'materialCode' },
+          { title: '物料名称', dataIndex: 'materialName', key: 'materialName' },
+          { title: '需求量', dataIndex: 'requiredQuantity', key: 'requiredQuantity' },
+          { title: '当前库存', dataIndex: 'currentStock', key: 'currentStock' },
+          {
+            title: '缺口',
+            dataIndex: 'shortage',
+            key: 'shortage',
+            customRender: ({ value }: { value: number }) => h('span', { style: { color: '#ff4d4f', fontWeight: 500 } }, value ?? '-')
+          },
+          { title: '单位', dataIndex: 'unit', key: 'unit' }
+        ]"
+        :data-source="shortageList"
+        :pagination="false"
+        row-key="materialCode"
+        size="small"
+      />
     </a-modal>
   </div>
 </template>

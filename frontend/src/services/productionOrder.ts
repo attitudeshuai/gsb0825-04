@@ -33,6 +33,22 @@ export const updateProductionOrderStatus = (id: string, status: string): Promise
   return request.patch(`/production-orders/${id}/status`, { status })
 }
 
+// 工单领料：可选 items 指定本次领用量，不传则领满剩余需求
+export const pickProductionOrder = (
+  id: string,
+  items?: { materialId: string; quantity: number }[]
+): Promise<ApiResponse<ProductionOrder>> => {
+  return request.post(`/production-orders/${id}/pick`, items ? { items } : {})
+}
+
+// 工单完工结案：可选 completedQuantity 指定完成数量
+export const completeProductionOrder = (
+  id: string,
+  completedQuantity?: number
+): Promise<ApiResponse<ProductionOrder>> => {
+  return request.post(`/production-orders/${id}/complete`, completedQuantity != null ? { completedQuantity } : {})
+}
+
 export const getProductionOrderStats = (): Promise<ApiResponse<any[]>> => {
   return request.get('/production-orders/stats/summary')
 }
